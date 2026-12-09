@@ -1,0 +1,67 @@
+name: Release REV Media Studio
+
+# Gera os instaladores (Mac Apple Silicon, Mac Intel e Windows) e publica numa Release.
+# Sem assinatura digital: o Mac pede "Abrir Mesmo Assim" e o Windows mostra aviso de editor desconhecido.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da versão (ex.: v1.6.7-rev1)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mac-arm64
+            os: macos-14
+            args: --mac dmg --arm64 -c.mac.identity=- -c.mac.hardenedRuntime=false
+          - name: mac-x64
+            os: macos-15-intel
+            args: --mac dmg --x64 -c.mac.identity=- -c.mac.hardenedRuntime=false
+          - name: windows-x64
+            os: windows-2022
+            args: --win nsis --x64
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: npm ci
+      - run: npm run build
+      - run: npx electron-builder --config config/building/electron-builder.yaml ${{ matrix.args }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            dist/*.dmg
+            dist/*.exe
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publicar a Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          ls -la artifacts
+          gh release create "$TAG" artifacts/* --repo "$GITHUB_REPOSITORY" --title "REV Media Studio $TAG" --notes "Baseado no FreeShow 1.6.7 (GPL-3.0). Instaladores sem assinatura digital: veja o aviso na primeira abertura no README." --target "$GITHUB_SHA"
